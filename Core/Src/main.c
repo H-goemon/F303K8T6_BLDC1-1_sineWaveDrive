@@ -48,11 +48,11 @@ UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 
-float dCurr = 0.0f;
-float qCurr = 0.0f;
+float dVolt = 0.0f;
+float qVolt = 0.0f;
 
-float aCurr = 0.0f;
-float bCurr = 0.0f;
+float aVolt = 0.0f;
+float bVolt = 0.0f;
 
 float uCurr = 0.0f;
 float vCurr = 0.0f;
@@ -81,38 +81,38 @@ static void MX_USART2_UART_Init(void);
 
 // モーター制御用のクラーク変換とパーク変換の関数を定義
 float calcClarkeA(float uCurr, float vCurr, float wCurr) {
-    float aCurr = 0.666667f * (uCurr - 0.5f * vCurr - 0.5f * wCurr);
-    return aCurr;
+    float aVolt = 0.666667f * (uCurr - 0.5f * vCurr - 0.5f * wCurr);
+    return aVolt;
 }
 
 // クラーク変換（β軸成分）
 float calcClarkeB(float uCurr, float vCurr, float wCurr) {
-    float bCurr = 0.666667f * 0.866025f * (vCurr - wCurr);
-    return bCurr;
+    float bVolt = 0.666667f * 0.866025f * (vCurr - wCurr);
+    return bVolt  ;
 }
 
 // パーク変換 (d軸成分)
-float calcParkD(float aCurr, float bCurr, float rad) {
-    float dCurr = cosf(rad) * aCurr + sinf(rad) * bCurr;
-    return dCurr;
+float calcParkD(float aVolt, float bVolt, float rad) {
+    float dVolt = cosf(rad) * aVolt + sinf(rad) * bVolt;
+    return dVolt;
 }
 
 // パーク変換 (q軸成分)
-float calcParkQ(float aCurr, float bCurr, float rad) {
-    float qCurr = -sinf(rad) * aCurr + cosf(rad) * bCurr;
-    return qCurr;
+float calcParkQ(float aVolt, float bVolt, float rad) {
+    float qVolt = -sinf(rad) * aVolt + cosf(rad) * bVolt;
+    return qVolt;
 }
 
 // 逆パーク変換 (α軸成分)
-float calcInvParkA(float dCurr, float qCurr, float rad) {
-    float aCurr = cosf(rad) * dCurr - sinf(rad) * qCurr;
-    return aCurr;
+float calcInvParkA(float dVolt, float qVolt, float rad) {
+    float aVolt = cosf(rad) * dVolt - sinf(rad) * qVolt;
+    return aVolt;
 }
 
 // 逆パーク変換 (β軸成分)
-float calcInvParkB(float dCurr, float qCurr, float rad) {
-    float bCurr = sinf(rad) * dCurr + cosf(rad) * qCurr;
-    return bCurr;
+float calcInvParkB(float dVolt, float qVolt, float rad) {
+    float bVolt = sinf(rad) * dVolt + cosf(rad) * qVolt;
+    return bVolt;
 }
 
 // 逆クラーク変換
@@ -124,10 +124,17 @@ float calcInvClarke(float alpha, float beta, int phase) {
 }
 
 // PWMデューティ比を計算する関数
-int calcDuty(float norCurr, int limitDuty, int maxDuty) {
-  float hoge = 0.5f * norCurr;
-  int pwm = (int)(hoge * limitDuty + maxDuty / 2.0f);
-  return pwm;
+uint16_t calcDuty(float normalizedVoltage)
+{
+    const float PWM_MAX = 1500.0f;
+    const float DUTY_LIMIT = 0.45f;
+
+    if (normalizedVoltage > 1.0f) normalizedVoltage = 1.0f;
+    if (normalizedVoltage < -1.0f) normalizedVoltage = -1.0f;
+
+    float duty = 0.5f + DUTY_LIMIT * normalizedVoltage;
+
+    return (uint16_t)(PWM_MAX * duty);
 }
 
 /* USER CODE END 0 */
@@ -181,30 +188,26 @@ int main(void)
   /* USER CODE BEGIN WHILE */
 
   //　モーターに入力したい指令電流
-  dCurr = 0.05f;  // d軸電流
-  qCurr = 0.0f;  // q軸電流
+  dVolt = 0.05f;  // d軸電流
+  qVolt = 0.0f;  // q軸電流
 
   printf("init\n");
   printf("increment:%d\n", increment);
-  printf("dCurr:%f\n", dCurr);
-  printf("qCurr:%f\n", qCurr);
+  printf("dVolt:%f\n", dVolt);
+  printf("qVolt:%f\n", qVolt);
 
   //TIM1を初期化
-  MX_TIM1_Init();
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);  //PA8 (D7)
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);  //PA9 (D8)
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);  //PA10 (D2)
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);  //PA11
 
   // モーターの電気角を0°にする
-  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, 1);  // LED ON
-
-  aCurr = calcInvParkA(dCurr, qCurr, nowRad);  // 逆パーク変換でα軸電流を計算
-  bCurr = calcInvParkB(dCurr, qCurr, nowRad);  // 逆パーク変換でβ軸電流を計算
+  aVolt = calcInvParkA(dVolt, qVolt, nowRad);  // 逆パーク変換でα軸電流を計算
+  bVolt = calcInvParkB(dVolt, qVolt, nowRad);  // 逆パーク変換でβ軸電流を計算
 
   for(int i=0; i<3; i++){
-    norCurr[i] = calcInvClarke(aCurr, bCurr, i);  // 逆クラーク変換で各相電流を計算
-    outDuty[i] = calcDuty(norCurr[i], 90, 100);  // 各相の出力デューティ比を計算
+    norCurr[i] = calcInvClarke(aVolt, bVolt, i);  // 逆クラーク変換で各相電流を計算
+    outDuty[i] = calcDuty(norCurr[i]);  // 各相の出力デューティ比を計算
   }
 
   __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, outDuty[0]);  // PWMデューティ比を設定
@@ -220,26 +223,24 @@ int main(void)
     実際は、センサーからの角度情報や速度情報をもとに、d軸電流とq軸電流を計算する必要がある。
     またq軸電流を指令値、d軸電流を0にするPI制御を実装する必要がある。
     */
-    dCurr = 0.0f;
-    qCurr = 0.05f;
+    dVolt = 0.0f;
+    qVolt = 0.05f;
     
     if(nowDeg >= 360){
       nowDeg = 0;
-      HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, 1);  // LED ON
     }else if(nowDeg < 0){
       nowDeg = 360;
-      HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, 1);  // LED ON
     }else{
       nowDeg += increment;  // 角度を増分
     }
 
     nowRad = (float)nowDeg * (float)M_PI / 180.0f;  // 現在の角度をラジアンに変換
-    aCurr = calcInvParkA(dCurr, qCurr, nowRad);  // 逆パーク変換でα軸電流を計算
-    bCurr = calcInvParkB(dCurr, qCurr, nowRad);  // 逆パーク変換でβ軸電流を計算
+    aVolt = calcInvParkA(dVolt, qVolt, nowRad);  // 逆パーク変換でα軸電流を計算
+    bVolt = calcInvParkB(dVolt, qVolt, nowRad);  // 逆パーク変換でβ軸電流を計算
 
     for(int i=0; i<3; i++){
-      norCurr[i] = calcInvClarke(aCurr, bCurr, i);  // 逆クラーク変換で各相電流を計算
-      outDuty[i] = calcDuty(norCurr[i], 90, 100);  // 各相の出力デューティ比を計算
+      norCurr[i] = calcInvClarke(aVolt, bVolt, i);  // 逆クラーク変換で各相電流を計算
+      outDuty[i] = calcDuty(norCurr[i]);  // 各相の出力デューティ比を計算
     }
 
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, outDuty[0]);  // PWMデューティ比を設定
