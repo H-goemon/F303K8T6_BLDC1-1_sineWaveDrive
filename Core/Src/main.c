@@ -126,6 +126,7 @@ float calcInvClarke(float alpha, float beta, int phase) {
 // PWMデューティ比を計算する関数
 uint16_t calcDuty(float normalizedVoltage)
 {
+    //最大PWM指令値と、
     const float PWM_MAX = 1500.0f;
     const float DUTY_LIMIT = 0.45f;
 
