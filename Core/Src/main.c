@@ -43,6 +43,7 @@
 
 /* Private variables ---------------------------------------------------------*/
 TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim6;
 
 UART_HandleTypeDef huart2;
 
@@ -64,6 +65,7 @@ int outDuty[3] = {0, 0, 0};
 int nowDeg = 0;
 float nowRad = 0.0f;
 int increment = 1;
+volatile uint32_t tim6_tick_count = 0U;
 
 /* USER CODE END PV */
 
@@ -71,6 +73,7 @@ int increment = 1;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM1_Init(void);
+static void MX_TIM6_Init(void);
 static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
@@ -138,6 +141,52 @@ uint16_t calcDuty(float normalizedVoltage)
     return (uint16_t)(PWM_MAX * duty);
 }
 
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM6)
+    {
+        tim6_tick_count++;
+
+        if (tim6_tick_count < 10000U)
+        {
+            dVolt = 0.05f;
+            qVolt = 0.0f;
+        }
+        else
+        {
+            dVolt = 0.0f;
+            qVolt = 0.1f;
+
+            if (nowDeg >= 360)
+            {
+                nowDeg = 0;
+            }
+            else if (nowDeg < 0)
+            {
+                nowDeg = 360;
+            }
+            else
+            {
+                nowDeg += increment;
+            }
+        }
+
+        nowRad = (float)nowDeg * (float)M_PI / 180.0f;
+        aVolt = calcInvParkA(dVolt, qVolt, nowRad);
+        bVolt = calcInvParkB(dVolt, qVolt, nowRad);
+
+        for (int i = 0; i < 3; i++)
+        {
+            norCurr[i] = calcInvClarke(aVolt, bVolt, i);
+            outDuty[i] = calcDuty(norCurr[i]);
+        }
+
+        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, outDuty[0]);
+        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, outDuty[1]);
+        __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, outDuty[2]);
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -170,6 +219,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_TIM1_Init();
+  MX_TIM6_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
@@ -182,6 +232,9 @@ int main(void)
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+  dVolt = 0.05f;
+  qVolt = 0.0f;
+  HAL_TIM_Base_Start_IT(&htim6);
 
   /* USER CODE END 2 */
 
@@ -192,76 +245,14 @@ int main(void)
   dVolt = 0.05f;  // d軸電流
   qVolt = 0.0f;  // q軸電流
 
+  //38400bpsらしい
   printf("init\n");
   printf("increment:%d\n", increment);
   printf("dVolt:%f\n", dVolt);
   printf("qVolt:%f\n", qVolt);
 
-  //TIM1を初期化
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);  //PA8 (D7)
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);  //PA9 (D8)
-  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);  //PA10 (D2)
-
-  // モーターの電気角を0°にする
-  aVolt = calcInvParkA(dVolt, qVolt, nowRad);  // 逆パーク変換でα軸電流を計算
-  bVolt = calcInvParkB(dVolt, qVolt, nowRad);  // 逆パーク変換でβ軸電流を計算
-
-  for(int i=0; i<3; i++){
-    norCurr[i] = calcInvClarke(aVolt, bVolt, i);  // 逆クラーク変換で各相電流を計算
-    outDuty[i] = calcDuty(norCurr[i]);  // 各相の出力デューティ比を計算
-  }
-
-  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, outDuty[0]);  // PWMデューティ比を設定
-  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, outDuty[1]);  // PWMデューティ比を設定
-  __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, outDuty[2]);  // PWMデューティ比を設定
-
-  HAL_Delay(1000);
-
   while (1)
   {
-/*
-    このプログラムではモーター指令電流を決め打ちしている。
-    実際は、センサーからの角度情報や速度情報をもとに、d軸電流とq軸電流を計算する必要がある。
-    またq軸電流を指令値、d軸電流を0にするPI制御を実装する必要がある。
-    */
-    dVolt = 0.0f;
-    qVolt = 0.05f;
-    
-    if(nowDeg >= 360){
-      nowDeg = 0;
-    }else if(nowDeg < 0){
-      nowDeg = 360;
-    }else{
-      nowDeg += increment;  // 角度を増分
-    }
-
-    nowRad = (float)nowDeg * (float)M_PI / 180.0f;  // 現在の角度をラジアンに変換
-    aVolt = calcInvParkA(dVolt, qVolt, nowRad);  // 逆パーク変換でα軸電流を計算
-    bVolt = calcInvParkB(dVolt, qVolt, nowRad);  // 逆パーク変換でβ軸電流を計算
-
-    for(int i=0; i<3; i++){
-      norCurr[i] = calcInvClarke(aVolt, bVolt, i);  // 逆クラーク変換で各相電流を計算
-      outDuty[i] = calcDuty(norCurr[i]);  // 各相の出力デューティ比を計算
-    }
-
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, outDuty[0]);  // PWMデューティ比を設定
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, outDuty[1]);  // PWMデューティ比を設定
-    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, outDuty[2]);  // PWMデューティ比を設定
-
-
-    /*
-    printf(">URawCurr:%f\n", norCurr[0]);
-    printf(">VRawCurr:%f\n", norCurr[1]);
-    printf(">WRawCurr:%f\n", norCurr[2]);
-
-    printf(">UDuty:%d\n", outDuty[0]);
-    printf(">VDuty:%d\n", outDuty[1]);
-    printf(">WDuty:%d\n", outDuty[2]);
-    */
-
-
-
-    HAL_Delay(1);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -401,6 +392,25 @@ static void MX_TIM1_Init(void)
   /* USER CODE END TIM1_Init 2 */
   HAL_TIM_MspPostInit(&htim1);
 
+}
+
+/**
+  * @brief TIM6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM6_Init(void)
+{
+  htim6.Instance = TIM6;
+  htim6.Init.Prescaler = 59;
+  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim6.Init.Period = 99;
+  htim6.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  {
+    Error_Handler();
+  }
 }
 
 /**
