@@ -55,8 +55,8 @@
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
-extern UART_HandleTypeDef huart2;
 extern TIM_HandleTypeDef htim6;
+extern UART_HandleTypeDef huart2;
 /* USER CODE BEGIN EV */
 
 /* USER CODE END EV */
@@ -214,7 +214,7 @@ void USART2_IRQHandler(void)
 }
 
 /**
-  * @brief This function handles TIM6 global and DAC1 underrun interrupts.
+  * @brief This function handles TIM6 global and DAC1 underrun error interrupts.
   */
 void TIM6_DAC1_IRQHandler(void)
 {
