@@ -69,6 +69,17 @@ float nowRad = 0.0f;
 int increment = 5;  // 1周期での回転角度の増分（deg）
 volatile uint32_t tim6_tick_count = 0U;
 
+#define SENSOR_POLE_PAIRS 1.0f
+#define SENSOR_CALIBRATION_MIN_SPAN 64.0f
+
+volatile float sensor_angle_rad = 0.0f;
+
+volatile float sensor_sin_min = 4095.0f;
+volatile float sensor_sin_max = 0.0f;
+volatile float sensor_cos_min = 4095.0f;
+volatile float sensor_cos_max = 0.0f;
+volatile uint32_t sensor_calibration_count = 0U;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -144,6 +155,37 @@ uint16_t calcDuty(float normalizedVoltage)
     return (uint16_t)(PWM_MAX * duty);
 }
 
+static HAL_StatusTypeDef readADCChannel(uint32_t channel, uint16_t *raw)
+{
+    ADC_ChannelConfTypeDef sConfig = {0};
+
+    HAL_ADC_Stop(&hadc1);
+    sConfig.Channel = channel;
+    sConfig.Rank = ADC_REGULAR_RANK_1;
+    sConfig.SingleDiff = ADC_SINGLE_ENDED;
+    sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
+    sConfig.OffsetNumber = ADC_OFFSET_NONE;
+    sConfig.Offset = 0;
+
+    if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
+    if (HAL_ADC_Start(&hadc1) != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
+    if (HAL_ADC_PollForConversion(&hadc1, 10U) != HAL_OK)
+    {
+        HAL_ADC_Stop(&hadc1);
+        return HAL_ERROR;
+    }
+
+    *raw = (uint16_t)HAL_ADC_GetValue(&hadc1);
+    HAL_ADC_Stop(&hadc1);
+    return HAL_OK;
+}
+
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM6)
@@ -159,22 +201,22 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         {
             dVolt = 0.0f;
             qVolt = 0.2f;
-
-            if (nowDeg >= 360)
-            {
-                nowDeg = 0;
-            }
-            else if (nowDeg < 0)
-            {
-                nowDeg = 360;
-            }
-            else
-            {
-                nowDeg += increment;
-            }
+            nowRad = sensor_angle_rad;
         }
 
-        nowRad = (float)nowDeg * (float)M_PI / 180.0f;
+        if (tim6_tick_count < 10000U)
+        {
+            if (nowDeg >= 360)
+            {
+              nowDeg = 0;
+            }else if(nowDeg <= 0)
+            {
+              nowDeg = 360;
+            }else{
+              nowDeg -= increment;
+            }
+            nowRad = (float)nowDeg * (float)M_PI / 180.0f;
+        }
         aVolt = calcInvParkA(dVolt, qVolt, nowRad);
         bVolt = calcInvParkB(dVolt, qVolt, nowRad);
 
@@ -240,6 +282,11 @@ int main(void)
   qVolt = 0.0f;
   HAL_TIM_Base_Start_IT(&htim6);
 
+  if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -257,6 +304,56 @@ int main(void)
 
   while (1)
   {
+    // uint16_t sinRaw = 0U;
+    // uint16_t cosRaw = 0U;
+    
+    /*
+    if ((readADCChannel(ADC_CHANNEL_1, &sinRaw) == HAL_OK) &&
+        (readADCChannel(ADC_CHANNEL_2, &cosRaw) == HAL_OK))
+    {
+        if ((float)sinRaw < sensor_sin_min)
+        {
+            sensor_sin_min = (float)sinRaw;
+        }
+        if ((float)sinRaw > sensor_sin_max)
+        {
+            sensor_sin_max = (float)sinRaw;
+        }
+        if ((float)cosRaw < sensor_cos_min)
+        {
+            sensor_cos_min = (float)cosRaw;
+        }
+        if ((float)cosRaw > sensor_cos_max)
+        {
+            sensor_cos_max = (float)cosRaw;
+        }
+
+        sensor_calibration_count++;
+
+        float sinSpan = sensor_sin_max - sensor_sin_min;
+        float cosSpan = sensor_cos_max - sensor_cos_min;
+        if ((sensor_calibration_count >= 64U) &&
+            (sinSpan >= SENSOR_CALIBRATION_MIN_SPAN) &&
+            (cosSpan >= SENSOR_CALIBRATION_MIN_SPAN))
+        {
+            float sinValue = (2.0f * ((float)sinRaw - sensor_sin_min) / sinSpan) - 1.0f;
+            float cosValue = (2.0f * ((float)cosRaw - sensor_cos_min) / cosSpan) - 1.0f;
+            float mechanicalAngle = atan2f(sinValue, cosValue);
+
+            if (mechanicalAngle < 0.0f)
+            {
+                mechanicalAngle += 2.0f * (float)M_PI;
+            }
+
+            sensor_angle_rad = mechanicalAngle * SENSOR_POLE_PAIRS;
+            if (sensor_angle_rad >= 2.0f * (float)M_PI)
+            {
+                sensor_angle_rad = fmodf(sensor_angle_rad, 2.0f * (float)M_PI);
+            }
+        }
+    }
+    */
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -361,9 +458,9 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_1;
+  sConfig.Channel = ADC_CHANNEL_2;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SingleDiff = ADC_DIFFERENTIAL_ENDED;
+  sConfig.SingleDiff = ADC_SINGLE_ENDED;
   sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
   sConfig.OffsetNumber = ADC_OFFSET_NONE;
   sConfig.Offset = 0;
